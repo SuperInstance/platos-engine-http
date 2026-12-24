@@ -131,7 +131,11 @@ The HTTP status is derived from the code, and the mapping is fixed:
 | `not_found` | 404 | The turn or object is unknown. |
 | `stale_seq` | 409 | The proposal was based on a stale board sequence. |
 | `conflict` | 409 | The write conflicted with another write. |
+| `idempotency_conflict` | 409 | The idempotency key was already used for another request. |
 | `validation_rejected` | 422 | The gatekeeper rejected the proposal. |
+| `persistence_failed` | 503 | The board could not be written; the write did not happen. |
+| `commit_indeterminate` | 500 | The commit may or may not have happened; the state is unknown. |
+| `commit_unpublished` | 500 | The commit stands, but the board was not advanced to it. |
 | `internal` | 500 | The core failed unexpectedly. |
 | `inference_failed` | 502 | The worker could not produce an answer. |
 | `transport_failed` | 502 | The transport to the worker failed. |
