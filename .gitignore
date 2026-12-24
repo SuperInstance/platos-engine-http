@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets & local configs
+.env
+*.local.yaml
+
+# Core state snapshots written by a local run
+state/
+
+
+# Editors / OS
+.vscode/
+.DS_Store

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Plato's Engine console</title>
+    <link rel="stylesheet" href="/console/style.css" />
+  </head>
+  <body>
+    <header class="masthead">
+      <h1>Plato's Engine console</h1>
+      <p class="tagline">
+        One envelope endpoint, five REST routes, one static page. Every operation
+        goes through the core SDK, so every write still passes through the
+        gatekeeper.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="turn-heading">
+        <h2 id="turn-heading">Submit a turn</h2>
+        <form id="turn-form">
+          <label for="turn-text">Turn</label>
+          <textarea
+            id="turn-text"
+            name="text"
+            rows="4"
+            placeholder="Compare two implementation options."
+          ></textarea>
+          <button id="submit-turn" type="submit">Submit turn</button>
+        </form>
+        <p id="turn-message" class="message" role="status"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="routing-heading">
+        <h2 id="routing-heading">Routing decision</h2>
+        <p class="hint">
+          The core decides the route. The server only translates the answer.
+        </p>
+        <dl id="routing-body" class="facts"></dl>
+      </section>
+
+      <section class="panel" aria-labelledby="turn-status-heading">
+        <h2 id="turn-status-heading">Turn result</h2>
+        <p id="turn-status" class="message">No turn submitted yet.</p>
+        <pre id="turn-answer" class="output"></pre>
+        <ul id="turn-errors" class="errors"></ul>
+      </section>
+
+      <section class="panel" aria-labelledby="state-heading">
+        <h2 id="state-heading">Bounded state projection</h2>
+        <p class="hint">
+          This is the projection the core builds for a model, not the whole
+          authoritative board. The omitted counts are the core's own.
+        </p>
+        <p id="projection-summary" class="message"></p>
+        <div id="omitted" class="omitted"></div>
+        <div id="projection"></div>
+        <button id="refresh-state" type="button">Refresh projection</button>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The event stream polls the board sequence. It is not a push from the core.
+      </p>
+    </footer>
+
+    <script src="/console/app.js"></script>
+  </body>
+</html>
