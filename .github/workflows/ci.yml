@@ -58,3 +58,24 @@ jobs:
         run: |
           python -c "import platos_engine_http.app, platos_engine_http.envelope, platos_engine_http.events, platos_engine_http.stub"
           python -m platos_engine_http --help > /dev/null
+      - name: Build the wheel
+        if: matrix.python-version == '3.12'
+        run: python -m build
+      - name: The wheel carries the console
+        if: matrix.python-version == '3.12'
+        run: |
+          set -euo pipefail
+          wheel=$(ls dist/*.whl | head -n 1)
+          for file in index.html app.js style.css; do
+            if ! unzip -l "$wheel" | grep -q "platos_engine_http/console/$file"; then
+              echo "::error::the wheel does not carry the console's $file; the console would be missing from an installed package"
+              exit 1
+            fi
+          done
+          echo "the wheel carries the console"
+      - name: Smoke-test the built wheel outside the checkout
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m pip install --target /tmp/platos-http-wheel-smoke dist/*.whl
+          cd /tmp
+          PYTHONPATH=/tmp/platos-http-wheel-smoke python -c "import importlib.resources as r; import platos_engine_http.app; print('the built wheel imports'); print('the console ships:', (r.files('platos_engine_http') / 'console' / 'index.html').is_file())"
