@@ -23,7 +23,7 @@ cd platos-engine-http
 python3 -m pip install -e ".[dev]"
 ```
 
-The core is consumed from GitHub (`platos-engine @ git+https://github.com/SuperInstance/platos_engine.git`); it is not on PyPI yet. The HTTP layer imports the core lazily, so the package installs and the transport layer can be tested without a core build.
+The core is consumed from GitHub (`platos-engine @ git+https://github.com/SuperInstance/platos_engine.git`); it is not on PyPI yet. The dependency is pinned to a commit, `7eac1f`, so the core cannot change underneath this server without a pull request here. The HTTP layer imports the core lazily, so the package installs and the transport layer can be tested without a core build.
 
 ## Run
 
@@ -180,9 +180,9 @@ The first event states `"source": "polling"` so a client cannot mistake it for a
 
 Concretely:
 
-- The test suite runs against an in-process stub of the core SDK. No test contacts a model server, a cloud provider, a container, or the network.
+- The test suite runs against an in-process stub of the core SDK, and the conformance suite runs against the real core in the same process, checked against the corpus the core ships. No test contacts a model server, a cloud provider, a container, or the network.
 - `--stub` serves that same stub. It proves the transport and the console, not engine behavior.
-- The stub mirrors the core's *shapes* and its fail-closed freshness rule: a proposal that declares a stale board sequence is rejected, not committed. It is still not the core. The authoritative behaviour is the core's, and the cross-repository integration test in the MCP sibling is what checks the two against each other.
+- The stub mirrors the core's *shapes* and its fail-closed freshness rule: a proposal that declares no sequence is rejected, and a proposal that declares a stale board sequence is rejected, neither is committed. It is still not the core. The authoritative behaviour is the core's, and the conformance corpus is what checks the two against each other.
 - No latency, throughput, memory-residency, token-throughput, or cache-reuse measurement has been recorded, and none is claimed.
 - A successful `submit_turn` over a live core means the engine accepted a turn. It does not mean a model was reached, that a proposal was committed, or that an answer was produced.
 - The event stream's `committed` event means the board sequence changed between two polls. It does not mean the core pushed an event, and it does not say what changed.

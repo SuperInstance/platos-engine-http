@@ -229,9 +229,10 @@ class StubSDK:
         """Return the response payload for one proposal, as the core would.
 
         The stub keeps the core's fail-closed freshness rule: a proposal that
-        declares a sequence other than the current one is rejected, not
-        committed. A stub that committed it would advertise behaviour the core
-        does not have, which is the one thing a stand-in must not do.
+        declares no sequence is rejected, a proposal that declares a sequence
+        other than the current one is rejected, and neither is committed. A
+        stub that committed either would advertise behaviour the core does not
+        have, which is the one thing a stand-in must not do.
         """
         refused = sorted(set(proposal) & {"source", "agent_id"})
         if refused:
@@ -249,7 +250,24 @@ class StubSDK:
                 },
             }
         expected = proposal.get("expected_seq")
-        if expected is not None and int(expected) != self.seq:
+        if expected is None:
+            return {
+                "status": "rejected",
+                "seq": None,
+                "applied": None,
+                "delta": None,
+                "error": {
+                    "code": "validation_rejected",
+                    "retryable": "terminal",
+                    "message": (
+                        f"Rejected delta {proposal.get('key')!r}: expected_seq is required, "
+                        "so freshness is enforced rather than assumed."
+                    ),
+                    "details": {"reason": "freshness_required"},
+                    "current_seq": self.seq,
+                },
+            }
+        if int(expected) != self.seq:
             return {
                 "status": "rejected",
                 "seq": None,

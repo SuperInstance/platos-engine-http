@@ -7,6 +7,11 @@ core, so it runs the corpus through its own path and checks the answer.
 A disagreement between the two repositories is invisible to either one's own
 tests, because each of them talks to the core and never to the other. This is
 the test that sees it.
+
+
+The core is a hard dependency of this repository, so it is imported rather
+than skipped: a suite that quietly checks nothing is the failure this
+repository's tests exist to catch.
 """
 
 from __future__ import annotations
@@ -15,21 +20,23 @@ import uuid
 
 import httpx
 import pytest
-
-pytest.importorskip("platos_engine.sdk", reason="the core SDK is not installed")
-
-from platos_engine.conformance import cases, check, from_http_body  # noqa: E402
-from platos_engine.engine import Engine  # noqa: E402
-from platos_engine.gatekeeper import Gatekeeper  # noqa: E402
-from platos_engine.router import (  # noqa: E402
+from platos_engine.conformance import (
+    cases,
+    check,
+    from_http_body,
+    gatekeeper_options,
+)
+from platos_engine.engine import Engine
+from platos_engine.gatekeeper import Gatekeeper
+from platos_engine.router import (
     RouteAction,
     RouterAssessment,
     RoutingDecision,
 )
-from platos_engine.sdk import PlatoSDK  # noqa: E402
-from platos_engine.state import Blackboard, MissionFrame  # noqa: E402
+from platos_engine.sdk import PlatoSDK
+from platos_engine.state import Blackboard, MissionFrame
 
-from platos_engine_http.app import create_app  # noqa: E402
+from platos_engine_http.app import create_app
 
 #: The identity the server assigns. A client never chooses it.
 IDENTITY = "http-agent"
@@ -59,12 +66,16 @@ class _Responder:
         return f"answer at seq {board.seq}"
 
 
-def make_client() -> httpx.AsyncClient:
-    """Return a client for a server wired to a real core over a fresh board."""
+def make_client(entry: dict) -> httpx.AsyncClient:
+    """Return a client for a server wired to a real core over a fresh board.
+
+    The board is configured the way the case states, so the answer checked
+    here is the answer the corpus means.
+    """
     board = Blackboard(mission=MissionFrame(goal="conformance"))
     engine = Engine(
         board=board,
-        gatekeeper=Gatekeeper(),
+        gatekeeper=Gatekeeper(**gatekeeper_options(entry)),
         router=_Router(),
         responder=_Responder(),
     )
@@ -94,7 +105,7 @@ async def _post(client: httpx.AsyncClient, op: str, arguments: dict) -> httpx.Re
 
 async def _run(entry: dict) -> list[dict]:
     """Run one corpus case through this server and normalize the answers."""
-    async with make_client() as client:
+    async with make_client(entry) as client:
         for step in entry.get("prelude", []):
             await _post(client, step["op"], step.get("arguments", {}))
         count = int((entry.get("expect", {}).get("repeat") or {}).get("count", 1))

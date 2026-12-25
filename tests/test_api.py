@@ -168,6 +168,25 @@ async def test_a_stale_proposal_is_rejected_even_in_stub_mode(client):
     assert body["error"]["current_seq"] == 3
 
 
+async def test_the_stub_refuses_a_proposal_that_declares_no_sequence(client):
+    """The core refuses a proposal that does not say what it was based on.
+
+    A stand-in that committed it would advertise behaviour the core does not
+    have, which is the one thing a mock must not do. A null sequence is no
+    sequence at all.
+    """
+    for payload in (
+        {"op": "set_fact", "key": "k", "value": 1},
+        {"op": "set_fact", "key": "k", "value": 1, "expected_seq": None},
+    ):
+        response = await client.post("/v1/deltas", json=payload)
+        assert response.status_code == 422
+        body = response.json()
+        assert body["status"] == "rejected"
+        assert body["error"]["code"] == "validation_rejected"
+        assert body["error"]["details"]["reason"] == "freshness_required"
+
+
 async def test_the_committed_delta_echoes_the_proposed_key(client):
     response = await client.post(
         "/v1/deltas",
