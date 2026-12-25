@@ -85,11 +85,11 @@ A proposal body may be nested under a `proposal` key or carried directly in the 
 ```bash
 curl -s http://127.0.0.1:8080/v1/deltas \
   -H 'content-type: application/json' \
-  -d '{"proposal": {"op": "set_fact", "key": "transport", "value": "http", "expected_seq": 3}}'
+  -d '{"proposal": {"op": "set_fact", "key": "transport", "value": "http", "expected_seq": 0}}'
 
 curl -s http://127.0.0.1:8080/v1/deltas \
   -H 'content-type: application/json' \
-  -d '{"op": "set_fact", "key": "transport", "value": "http", "expected_seq": 3}'
+  -d '{"op": "set_fact", "key": "transport", "value": "http", "expected_seq": 0}'
 ```
 
 ## Identity and provenance
@@ -166,10 +166,10 @@ The core has no subscription interface, no callback registration, and no change 
 
 ```text
 event: hello
-data: {"seq": 3, "session_id": "default", "source": "polling", "interval_sec": 1.0, "ts": "..."}
+data: {"seq": 0, "session_id": "default", "source": "polling", "interval_sec": 1.0, "ts": "..."}
 
 event: committed
-data: {"seq": 4, "previous_seq": 3, "session_id": "default", "source": "polling", "ts": "..."}
+data: {"seq": 1, "previous_seq": 0, "session_id": "default", "source": "polling", "ts": "..."}
 ```
 
 The first event states `"source": "polling"` so a client cannot mistake it for a core push. A commit that happens between two polls is reported at the next poll; the sequence is authoritative, the timing is not. `max_events` bounds the number of events and `max_polls` bounds the number of polls, so a client can always bound the stream.
@@ -182,7 +182,7 @@ Concretely:
 
 - The test suite runs against an in-process stub of the core SDK, and the conformance suite runs against the real core in the same process, checked against the corpus the core ships. No test contacts a model server, a cloud provider, a container, or the network.
 - `--stub` serves that same stub. It proves the transport and the console, not engine behavior.
-- The stub mirrors the core's *shapes* and its fail-closed freshness rule: a proposal that declares no sequence is rejected, and a proposal that declares a stale board sequence is rejected, neither is committed. It is still not the core. The authoritative behaviour is the core's, and the conformance corpus is what checks the two against each other.
+- The stub answers the core's contract where the core's conformance corpus states it: it refuses a stale proposal, a proposal naming an operation the core does not have, a proposal carrying provenance the core assigns itself, and a key that was already used for another request; it answers an unknown turn and a subscription the way the core does; and it commits with the provenance the core assigns. It is still not the core: it has no persistence, no snapshots, and no conflict policy, and its board is a fixture. The authoritative behaviour is the core's, and the conformance corpus is what checks the two against each other: the corpus test runs the whole set through this server against the stand-in, and the number of disagreements is zero and stays zero.
 - No latency, throughput, memory-residency, token-throughput, or cache-reuse measurement has been recorded, and none is claimed.
 - A successful `submit_turn` over a live core means the engine accepted a turn. It does not mean a model was reached, that a proposal was committed, or that an answer was produced.
 - The event stream's `committed` event means the board sequence changed between two polls. It does not mean the core pushed an event, and it does not say what changed.
@@ -199,6 +199,14 @@ python3 -m pytest -q
 
 The tests need no services. CI runs the same commands on Python 3.11 and 3.12.
 
+The stand-in's fallback tool specifications are generated from the core rather than written by hand. After the core pin moves, regenerate them and commit the result:
+
+```bash
+python3 tools/generate_stub_specs.py
+```
+
+The test suite then says whether the file and the pinned core still agree.
+
 ## Repository map
 
 ```text
@@ -208,8 +216,11 @@ platos-engine-http/
 │   ├── envelope.py       # request to envelope, envelope to JSON, and the error mapping
 │   ├── events.py         # the polling server-sent event stream
 │   ├── stub.py           # in-process stub of the core SDK facade
+│   ├── stub_specs.json   # the core's tool specifications, generated from the core
 │   └── console/          # the static console: index.html, app.js, style.css
-├── tests/                # route, event-stream, and console tests
+├── tools/
+│   └── generate_stub_specs.py  # writes stub_specs.json from the core's own contract
+├── tests/                # route, event-stream, console, and conformance tests
 └── .github/workflows/ci.yml
 ```
 

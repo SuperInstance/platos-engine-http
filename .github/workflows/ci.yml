@@ -73,6 +73,16 @@ jobs:
             fi
           done
           echo "the wheel carries the console"
+      - name: The wheel carries the stand-in's fallback specifications
+        if: matrix.python-version == '3.12'
+        run: |
+          set -euo pipefail
+          wheel=$(ls dist/*.whl | head -n 1)
+          if ! unzip -l "$wheel" | grep -q 'platos_engine_http/stub_specs.json'; then
+            echo "::error::the wheel does not carry stub_specs.json; the stand-in's fallback contract would be missing from an installed package"
+            exit 1
+          fi
+          echo "the wheel carries the stand-in's fallback specifications"
       - name: Smoke-test the built wheel outside the checkout
         if: matrix.python-version == '3.12'
         run: |

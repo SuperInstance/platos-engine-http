@@ -23,7 +23,7 @@ async def test_envelope_endpoint_returns_the_response_envelope(client, sdk: Stub
     assert body["kind"] == "response"
     assert body["id"] == "env-1"
     assert body["op"] == "read_state"
-    assert body["payload"]["seq"] == 3
+    assert body["payload"]["seq"] == 0
 
 
 async def test_envelope_endpoint_uses_the_server_identity(client, sdk: StubSDK):
@@ -98,7 +98,7 @@ async def test_read_state_route_returns_the_board(client, sdk: StubSDK):
     assert response.status_code == 200
     body = response.json()
     assert body["session_id"] == "default"
-    assert body["seq"] == 3
+    assert body["seq"] == 0
     assert "mission" in body
     assert sdk.calls[-1].op == "read_state"
 
@@ -127,7 +127,7 @@ async def test_propose_delta_route_commits_a_nested_proposal(client, sdk: StubSD
                 "op": "set_fact",
                 "key": "transport",
                 "value": "http",
-                "expected_seq": 3,
+                "expected_seq": 0,
             }
         },
     )
@@ -143,7 +143,7 @@ async def test_propose_delta_route_accepts_a_direct_proposal(client):
             "op": "set_fact",
             "key": "transport",
             "value": "http",
-            "expected_seq": 3,
+            "expected_seq": 0,
         },
     )
     assert response.status_code == 200
@@ -158,14 +158,14 @@ async def test_a_stale_proposal_is_rejected_even_in_stub_mode(client):
     """
     response = await client.post(
         "/v1/deltas",
-        json={"op": "set_fact", "key": "k", "value": 1, "expected_seq": 0},
+        json={"op": "set_fact", "key": "k", "value": 1, "expected_seq": 99},
     )
     assert response.status_code == 409
     body = response.json()
     assert body["status"] == "rejected"
     assert body["error"]["code"] == "stale_seq"
     assert body["error"]["retryable"] == "retryable"
-    assert body["error"]["current_seq"] == 3
+    assert body["error"]["current_seq"] == 0
 
 
 async def test_the_stub_refuses_a_proposal_that_declares_no_sequence(client):
@@ -190,7 +190,7 @@ async def test_the_stub_refuses_a_proposal_that_declares_no_sequence(client):
 async def test_the_committed_delta_echoes_the_proposed_key(client):
     response = await client.post(
         "/v1/deltas",
-        json={"op": "set_fact", "key": "my-key", "value": 1, "expected_seq": 3},
+        json={"op": "set_fact", "key": "my-key", "value": 1, "expected_seq": 0},
     )
     assert response.status_code == 200
     assert response.json()["delta"]["key"] == "my-key"
@@ -234,7 +234,7 @@ async def test_a_retryable_wire_error_keeps_its_code_and_current_seq(app):
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
         response = await http.post(
             "/v1/deltas",
-            json={"proposal": {"op": "set_fact", "key": "k", "value": 1, "expected_seq": 3}},
+            json={"proposal": {"op": "set_fact", "key": "k", "value": 1, "expected_seq": 0}},
         )
     assert response.status_code == 409
     error = response.json()["error"]
