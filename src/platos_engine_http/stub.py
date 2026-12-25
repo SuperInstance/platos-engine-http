@@ -1,10 +1,16 @@
 """An in-process stub of the core's `PlatoSDK` surface.
 
-The stub implements the same methods, request envelopes, response payloads,
-and wire errors as the core SDK facade, without contacting a model, a cloud
+The stub implements the same methods, request envelopes, response payloads, and
+wire errors as the core SDK facade, without contacting a model, a cloud
 provider, a container, or the network. It exists so this repository's
 transport layer and console can be tested and demonstrated offline while the
 core is still publishing the SDK facade.
+
+The stub answers the core's contract where the core's corpus states it: the
+operations it refuses, the freshness it enforces, the provenance it assigns,
+and the code it uses for each. It is a conformance target for the transport,
+held against the corpus, not a second implementation of the core: it has no
+persistence, no snapshots, no conflict policy, and a board that is a fixture.
 
 The stub returns plain mappings and dataclasses where the core returns pydantic
 models. The shapes are the same.
@@ -12,14 +18,33 @@ models. The shapes are the same.
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from dataclasses import dataclass, field
+from functools import lru_cache
+from importlib import resources
 from typing import Any
 
 from .envelope import PROTOCOL_VERSION, protocol_version
 
-#: The operations the core SDK dispatches.
-OPERATIONS = ("submit_turn", "read_state", "read_diff", "propose_delta", "read_turn")
+#: The operations the core SDK dispatches over an envelope.
+OPERATIONS = (
+    "submit_turn",
+    "read_state",
+    "read_diff",
+    "propose_delta",
+    "read_turn",
+    "subscribe",
+)
+
+#: The fields the core assigns. A client may not supply them.
+PROVENANCE_FIELDS = frozenset({"source", "agent_id"})
+
+#: The fields a proposal body may carry, besides the reserved ones.
+PROPOSAL_FIELDS = ("op", "key", "value", "confidence", "evidence_ref", "expected_seq")
+
+#: The turn this stand-in has started. A turn it does not hold is unknown.
+KNOWN_TURN_ID = "turn-0001"
 
 
 @dataclass
@@ -111,6 +136,47 @@ class ReadTurnResponse:
     final_seq: int = 0
 
 
+def fallback_tool_specs() -> list[dict[str, Any]]:
+    """Return the specifications generated from the core when it was released.
+
+    The file is written by ``tools/generate_stub_specs.py`` and held against
+    the core by the test suite, so the fallback cannot drift from the
+    contract without a build going red.
+    """
+    text = resources.files(__package__).joinpath("stub_specs.json").read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+def core_tool_specs() -> list[dict[str, Any]] | None:
+    """Return the core's tool specifications, or None when it is not installed.
+
+    The core owns the contract. A stand-in that publishes a hand-written copy
+    of it teaches a client something the core does not say.
+    """
+    try:
+        from platos_engine.sdk import core_tool_specs as specs
+    except Exception:  # pragma: no cover - depends on the installed core
+        return None
+    return specs()
+
+
+@lru_cache(maxsize=1)
+def _proposal_operations() -> frozenset[str]:
+    """Return the operations a proposal may name, as the core publishes them.
+
+    The core's tool schema states the vocabulary. The stand-in reads it from
+    the contract it publishes, so it cannot accept an operation the core
+    would refuse.
+    """
+    specs = core_tool_specs() or fallback_tool_specs()
+    for spec in specs:
+        if spec.get("name") == "propose_delta":
+            properties = spec.get("inputSchema", {}).get("properties", {})
+            operations = properties.get("op", {}).get("enum") or ()
+            return frozenset(str(operation) for operation in operations)
+    return frozenset()
+
+
 def _mission() -> dict[str, Any]:
     return {"goal": "Answer HTTP client requests."}
 
@@ -120,7 +186,13 @@ def _facts() -> dict[str, Any]:
 
 
 def _proposal_from(envelope: Any) -> dict[str, Any]:
-    """Read a proposal from an envelope payload, nested or carried flat."""
+    """Read a proposal from an envelope payload, nested or carried flat.
+
+    The flat spelling keeps the reserved fields as well, so a proposal that
+    carries forged provenance is refused rather than quietly stripped of it.
+    A stand-in that dropped the fields would answer a request the core
+    refuses.
+    """
     payload = getattr(envelope, "payload", None) or {}
     nested = payload.get("proposal")
     if isinstance(nested, dict):
@@ -128,7 +200,7 @@ def _proposal_from(envelope: Any) -> dict[str, Any]:
     return {
         key: value
         for key, value in payload.items()
-        if key in {"op", "key", "value", "confidence", "evidence_ref", "expected_seq"}
+        if key in PROPOSAL_FIELDS or key in PROVENANCE_FIELDS
     }
 
 
@@ -142,42 +214,68 @@ class StubSDK:
     def __init__(
         self,
         *,
-        seq: int = 3,
+        seq: int = 0,
         session_id: str = "default",
         auto_advance: bool = False,
         results: dict[str, dict[str, Any]] | None = None,
         errors: dict[str, StubWireError] | None = None,
     ) -> None:
+        #: The board's sequence. The stand-in is a fresh board, like the one
+        #: the corpus runs against, so it starts at zero.
         self.seq = seq
         self.session_id = session_id
         self.auto_advance = auto_advance
         self.results = deepcopy(results) if results else {}
         self.errors = dict(errors or {})
         self.calls: list[Any] = []
+        #: The idempotency keys this stand-in has seen, and the text each was
+        #: first used with.
+        self._idempotency: dict[str, str] = {}
 
     def tool_specs(self) -> list[dict[str, Any]]:
-        """Return tool specifications with the core's names and schemas."""
-        return [
-            {"name": name, "description": f"The core operation {name}.", "inputSchema": {}}
-            for name in OPERATIONS
-        ]
+        """Return the core's tool specifications, or the ones generated from it.
 
-    def read_state(self) -> ReadStateResponse:
-        """Read the whole authoritative board."""
+        The stub stands in for the core. When the core is installed, the stub
+        publishes the core's own specifications. When it is not, it publishes
+        the specifications generated from the core at release time, which the
+        test suite holds against the core. Either way a client learns the
+        core's contract, never a copy of it that was written by hand.
+        """
+        specs = core_tool_specs()
+        if specs is not None:
+            return deepcopy(specs)
+        return fallback_tool_specs()
+
+    def _state_payload(self) -> dict[str, Any]:
+        """Return the board's whole state, as the core would give it."""
         seq = self.seq
         if self.auto_advance:
             self.seq = seq + 1
-        return ReadStateResponse(
-            session_id=self.session_id,
-            seq=seq,
-            mission=_mission(),
-            facts=_facts(),
-            sim_results={},
-            open_questions={"q1": "Which transport?"},
-            notes={},
-            history=[],
-            complete=True,
-        )
+        return {
+            "session_id": self.session_id,
+            "seq": seq,
+            "mission": _mission(),
+            "facts": _facts(),
+            "sim_results": {},
+            "open_questions": {"q1": "Which transport?"},
+            "notes": {},
+            "history": [],
+            "complete": True,
+        }
+
+    def _diff_payload(self) -> dict[str, Any]:
+        """Return the board's bounded projection, as the core would give it."""
+        return {
+            "seq": self.seq,
+            "projected": {"mission": _mission(), "facts": _facts()},
+            "recent_deltas": [],
+            "omitted": {"facts": 0, "history": 0},
+            "complete": True,
+        }
+
+    def read_state(self) -> ReadStateResponse:
+        """Read the whole authoritative board."""
+        return ReadStateResponse(**self._state_payload())
 
     def read_diff(
         self,
@@ -187,13 +285,7 @@ class StubSDK:
         max_chars: int = 12000,
     ) -> ReadDiffResponse:
         """Read the bounded state projection."""
-        return ReadDiffResponse(
-            seq=self.seq,
-            projected={"mission": _mission(), "facts": _facts()},
-            recent_deltas=[],
-            omitted={"facts": 0, "history": 0},
-            complete=True,
-        )
+        return ReadDiffResponse(**self._diff_payload())
 
     async def submit_turn(
         self,
@@ -203,105 +295,202 @@ class StubSDK:
         idempotency_key: str | None = None,
     ) -> SubmitTurnResponse:
         """Start a turn and return its identity and decision."""
-        return SubmitTurnResponse(
-            turn_id="turn-0001",
-            status="running",
-            action="local",
-            rule="default",
-            base_seq=self.seq,
-            filler_phrase=None,
-        )
+        return SubmitTurnResponse(**self._submit_turn_answer())
 
     async def propose_delta(
         self, proposal: dict[str, Any], *, agent_id: str
     ) -> ProposeDeltaResponse:
         """Commit one delta the way the gatekeeper would."""
         payload = self._proposal_payload(proposal)
+        error = payload.get("error")
         return ProposeDeltaResponse(
             status=payload["status"],
-            seq=payload["seq"],
-            applied=payload["applied"],
-            delta=payload["delta"],
-            error=None if payload["error"] is None else StubWireError(**payload["error"]),
+            seq=payload.get("seq"),
+            applied=payload.get("applied"),
+            delta=payload.get("delta"),
+            error=StubWireError(**error) if isinstance(error, dict) else None,
         )
+
+    async def read_turn(self, turn_id: str) -> ReadTurnResponse:
+        """Read the settled outcome of a turn."""
+        payload = self._turn_answer(turn_id)
+        errors = payload.get("errors") or []
+        return ReadTurnResponse(
+            turn_id=payload["turn_id"],
+            status=payload["status"],
+            answer=payload.get("answer"),
+            committed=list(payload.get("committed") or []),
+            errors=[StubWireError(**error) for error in errors],
+            final_seq=payload.get("final_seq", 0),
+        )
+
+    def _submit_turn_answer(self) -> dict[str, Any]:
+        """Return one turn's handle, as the core would give it."""
+        return {
+            "turn_id": KNOWN_TURN_ID,
+            "status": "running",
+            "action": "local",
+            "rule": "default",
+            "base_seq": self.seq,
+            "filler_phrase": None,
+        }
+
+    def _turn_answer(self, turn_id: str) -> dict[str, Any]:
+        """Return one turn's outcome, as the core would give it.
+
+        The core knows the turns it started. A turn it does not know is not
+        an error: it is a read that says so, with the code the core uses.
+        """
+        if turn_id != KNOWN_TURN_ID:
+            return {
+                "turn_id": turn_id,
+                "status": "unknown",
+                "errors": [
+                    {
+                        "code": "not_found",
+                        "retryable": "terminal",
+                        "message": f"no turn with id {turn_id!r} is known to this session",
+                        "details": {},
+                        "current_seq": None,
+                    }
+                ],
+                "final_seq": self.seq,
+            }
+        return {
+            "turn_id": turn_id,
+            "status": "completed",
+            "answer": "Acknowledged.",
+            "committed": [{"seq": self.seq, "op": "set_fact", "key": "transport"}],
+            "errors": [],
+            "final_seq": self.seq,
+        }
+
+    def _subscribe_answer(self, envelope: Any) -> dict[str, Any]:
+        """Return the cursor over the board sequence, as the core would.
+
+        The core has no push, so a subscription is a poll: the answer says
+        which sequence was read and where the cursor started.
+        """
+        payload = getattr(envelope, "payload", None) or {}
+        after_seq = int(payload.get("after_seq", 0) or 0)
+        return {
+            "seq": self.seq,
+            "from_seq": after_seq,
+            "advanced": self.seq > after_seq,
+            "timed_out": False,
+            "polls": 0,
+            "source": "polling",
+            "complete": True,
+        }
 
     def _proposal_payload(self, proposal: dict[str, Any]) -> dict[str, Any]:
         """Return the response payload for one proposal, as the core would.
 
-        The stub keeps the core's fail-closed freshness rule: a proposal that
-        declares no sequence is rejected, a proposal that declares a sequence
-        other than the current one is rejected, and neither is committed. A
-        stub that committed either would advertise behaviour the core does not
-        have, which is the one thing a stand-in must not do.
+        The core decides a proposal. It refuses a proposal that names an
+        operation it does not have, refuses one that carries provenance the
+        core assigns itself, refuses one that declares no sequence or a
+        sequence other than the board's, and commits the rest with the
+        provenance the core assigns rather than the client's.
+
+        The stand-in answers the same way, so a test that runs against it
+        sees the answer the corpus states for the core.
         """
-        refused = sorted(set(proposal) & {"source", "agent_id"})
-        if refused:
-            return {
-                "status": "rejected",
-                "seq": None,
-                "applied": None,
-                "delta": None,
-                "error": {
-                    "code": "invalid_request",
-                    "retryable": "terminal",
-                    "message": f"'{refused[0]}' is assigned by the core and cannot be supplied",
-                    "details": {"refused": refused},
-                    "current_seq": None,
-                },
-            }
+        reserved = sorted(set(proposal) & PROVENANCE_FIELDS)
+        if reserved:
+            return self._rejection(
+                "invalid_request",
+                "terminal",
+                f"'{reserved[0]}' is assigned by the core and cannot be supplied",
+                details={"refused": reserved},
+            )
+        op = proposal.get("op")
+        if op not in _proposal_operations():
+            return self._rejection(
+                "invalid_request",
+                "terminal",
+                f"unknown operation: {op!r}",
+                details={"op": op},
+            )
         expected = proposal.get("expected_seq")
         if expected is None:
-            return {
-                "status": "rejected",
-                "seq": None,
-                "applied": None,
-                "delta": None,
-                "error": {
-                    "code": "validation_rejected",
-                    "retryable": "terminal",
-                    "message": (
-                        f"Rejected delta {proposal.get('key')!r}: expected_seq is required, "
-                        "so freshness is enforced rather than assumed."
-                    ),
-                    "details": {"reason": "freshness_required"},
-                    "current_seq": self.seq,
-                },
-            }
+            return self._rejection(
+                "validation_rejected",
+                "terminal",
+                (
+                    f"Rejected delta {proposal.get('key')!r}: expected_seq is required, so "
+                    "freshness is enforced rather than assumed."
+                ),
+                details={"reason": "freshness_required"},
+            )
         if int(expected) != self.seq:
-            return {
-                "status": "rejected",
-                "seq": None,
-                "applied": None,
-                "delta": None,
-                "error": {
-                    "code": "stale_seq",
-                    "retryable": "retryable",
-                    "message": (
-                        f"Rejected stale delta {proposal.get('key')!r}: expected board seq "
-                        f"{expected}, current seq {self.seq}."
-                    ),
-                    "details": {},
-                    "current_seq": self.seq,
-                },
-            }
-        seq = self.seq + 1
+            return self._rejection(
+                "stale_seq",
+                "retryable",
+                (
+                    f"Rejected stale delta {proposal.get('key')!r}: expected board seq "
+                    f"{expected}, current seq {self.seq}."
+                ),
+                details={"expected_seq": expected},
+            )
+        self.seq += 1
         return {
             "status": "committed",
-            "seq": seq,
+            "seq": self.seq,
             "applied": True,
-            "delta": {"seq": seq, "op": proposal.get("op"), "key": proposal.get("key")},
-            "error": None,
+            "delta": {
+                "seq": self.seq,
+                "op": op,
+                "key": proposal.get("key"),
+                "value": proposal.get("value"),
+                "source": "agent",
+            },
         }
 
-    async def read_turn(self, turn_id: str) -> ReadTurnResponse:
-        """Read the settled outcome of a turn."""
-        return ReadTurnResponse(
-            turn_id=turn_id,
-            status="completed",
-            answer="Acknowledged.",
-            committed=[{"seq": self.seq, "op": "set_fact", "key": "transport"}],
-            errors=[],
-            final_seq=self.seq,
+    def _rejection(
+        self,
+        code: str,
+        retryable: str,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Return a rejected proposal's payload, with the core's wire error."""
+        return {
+            "status": "rejected",
+            "seq": None,
+            "applied": None,
+            "delta": None,
+            "error": {
+                "code": code,
+                "retryable": retryable,
+                "message": message,
+                "details": details or {},
+                "current_seq": self.seq,
+            },
+        }
+
+    def _idempotency_conflict(self, envelope: Any) -> StubWireError | None:
+        """Return the error when a key is reused for a different request.
+
+        An idempotency key binds to the request that first used it: the same
+        key with the same text returns the same turn, and the same key with
+        different text is a conflict, which the core refuses.
+        """
+        key = getattr(envelope, "idempotency_key", None) or (
+            getattr(envelope, "payload", None) or {}
+        ).get("idempotency_key")
+        if not key:
+            return None
+        text = str((getattr(envelope, "payload", None) or {}).get("text", ""))
+        bound = self._idempotency.get(str(key))
+        if bound is None or bound == text:
+            return None
+        return StubWireError(
+            code="idempotency_conflict",
+            retryable="terminal",
+            message=f"idempotency key {key!r} was already used for another request",
+            details={"idempotency_key": str(key)},
+            current_seq=self.seq,
         )
 
     async def dispatch(self, envelope: Any) -> Any:
@@ -341,6 +530,10 @@ class StubSDK:
         error = self.errors.get(str(op))
         if error is not None:
             return self._error(envelope, error)
+        if op == "submit_turn":
+            conflict = self._idempotency_conflict(envelope)
+            if conflict is not None:
+                return self._error(envelope, conflict)
         payload = self.results.get(str(op)) or self._payload_for(str(op), envelope)
         return StubEnvelope(
             v=envelope.v,
@@ -355,47 +548,27 @@ class StubSDK:
         )
 
     def _payload_for(self, op: str, envelope: Any = None) -> dict[str, Any]:
+        """Return the answer for one operation, as the core would give it."""
         if op == "submit_turn":
-            return {
-                "turn_id": "turn-0001",
-                "status": "running",
-                "action": "local",
-                "rule": "default",
-                "base_seq": self.seq,
-                "filler_phrase": None,
-            }
+            key = getattr(envelope, "idempotency_key", None) or (
+                getattr(envelope, "payload", None) or {}
+            ).get("idempotency_key")
+            if key:
+                text = str((getattr(envelope, "payload", None) or {}).get("text", ""))
+                self._idempotency.setdefault(str(key), text)
+            return self._submit_turn_answer()
         if op == "read_state":
-            state = self.read_state()
-            return {
-                "session_id": state.session_id,
-                "seq": state.seq,
-                "mission": state.mission,
-                "facts": state.facts,
-                "sim_results": state.sim_results,
-                "open_questions": state.open_questions,
-                "notes": state.notes,
-                "history": state.history,
-                "complete": state.complete,
-            }
+            return self._state_payload()
         if op == "read_diff":
-            diff = self.read_diff()
-            return {
-                "seq": diff.seq,
-                "projected": diff.projected,
-                "recent_deltas": diff.recent_deltas,
-                "omitted": diff.omitted,
-                "complete": diff.complete,
-            }
+            return self._diff_payload()
         if op == "propose_delta":
             return self._proposal_payload(_proposal_from(envelope))
-        return {
-            "turn_id": "turn-0001",
-            "status": "completed",
-            "answer": "Acknowledged.",
-            "committed": [{"seq": self.seq, "op": "set_fact", "key": "transport"}],
-            "errors": [],
-            "final_seq": self.seq,
-        }
+        if op == "read_turn":
+            turn_id = str((getattr(envelope, "payload", None) or {}).get("turn_id", ""))
+            return self._turn_answer(turn_id)
+        if op == "subscribe":
+            return self._subscribe_answer(envelope)
+        return {}
 
     def _error(self, envelope: Any, error: StubWireError) -> Any:
         return StubEnvelope(

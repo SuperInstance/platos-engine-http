@@ -1,0 +1,118 @@
+[
+  {
+    "description": "Start a turn against the shared blackboard. Returns a turn id and the routing decision; the answer is collected later with read_turn.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "idempotency_key": {
+          "description": "Optional key. Repeating a submit with the same key returns the same turn instead of starting another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The user turn.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "name": "submit_turn"
+  },
+  {
+    "description": "Read the whole authoritative board: mission, facts, simulation results, open questions, notes, and bounded delta history.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "read_state"
+  },
+  {
+    "description": "Read the bounded state projection used to build model prompts, with explicit omission counts and a completeness flag.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_chars": {
+          "minimum": 128,
+          "type": "integer"
+        },
+        "max_items_per_section": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_recent_deltas": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "read_diff"
+  },
+  {
+    "description": "Propose one structured change to the shared blackboard. The expected_seq must be the board sequence that was read. Provenance is assigned by the core and cannot be supplied.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "evidence_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected_seq": {
+          "description": "The board sequence that was read. The core rejects the proposal if the board has advanced since.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "set_fact",
+            "add_constraint_note",
+            "record_sim_result",
+            "set_open_question"
+          ],
+          "type": "string"
+        },
+        "value": {}
+      },
+      "required": [
+        "op",
+        "key",
+        "value",
+        "expected_seq"
+      ],
+      "type": "object"
+    },
+    "name": "propose_delta"
+  },
+  {
+    "description": "Collect the settled outcome of a turn started by submit_turn.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn_id"
+      ],
+      "type": "object"
+    },
+    "name": "read_turn"
+  }
+]

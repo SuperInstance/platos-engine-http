@@ -33,8 +33,8 @@ async def test_event_stream_emits_a_committed_event_when_the_sequence_advances(
     body = response.text
     assert "event: hello" in body
     assert "event: committed" in body
-    assert '"previous_seq":3' in body
-    assert '"seq":4' in body
+    assert '"previous_seq":0' in body
+    assert '"seq":1' in body
 
 
 async def test_event_stream_says_that_it_polls(advancing_app):
