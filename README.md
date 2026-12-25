@@ -23,7 +23,7 @@ cd platos-engine-http
 python3 -m pip install -e ".[dev]"
 ```
 
-The core is consumed from GitHub (`platos-engine @ git+https://github.com/SuperInstance/platos_engine.git`); it is not on PyPI yet. The dependency is pinned to a commit, `79af5f3`, so the core cannot change underneath this server without a pull request here. The HTTP layer imports the core lazily, so the package installs and the transport layer can be tested without a core build.
+The core is consumed from PyPI (`platos-engine==0.2.0`). The version is exact, so the core cannot change underneath this server without a pull request here, and a released version is immutable where a commit can move. The HTTP layer imports the core lazily, so the package installs and the transport layer can be tested without a core build.
 
 ## Run
 
