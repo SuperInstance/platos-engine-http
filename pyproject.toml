@@ -26,6 +26,7 @@ dependencies = [
 dev = [
   "build>=1.2,<2",
   "httpx>=0.27,<1",
+  "mypy>=1.11,<2",
   "pytest>=8.3,<10",
   "pytest-asyncio>=0.24,<2",
   "ruff>=0.7,<1",
@@ -46,6 +47,12 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "--strict-config --strict-markers"
+
+# The types are checked, not just written: the annotations are only worth
+# something if something reads them. The gate covers the shipped package.
+[tool.mypy]
+python_version = "3.11"
+files = ["src/platos_engine_http"]
 
 [tool.ruff]
 line-length = 100
