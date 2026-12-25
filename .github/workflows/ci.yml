@@ -24,6 +24,28 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+      # A pin that is not an ancestor of the core's default branch still installs:
+      # GitHub keeps the pull-request ref and pip fetches the commit directly.
+      # So a green build would not mean the pin still carries its guarantee.
+      - name: The pinned core commit must be on the core's default branch
+        run: |
+          set -euo pipefail
+          pin=$(grep -oE 'platos_engine\.git@[0-9a-f]{40}' pyproject.toml | head -n 1 | cut -d@ -f2)
+          if [ -z "$pin" ]; then
+            echo "::error::pyproject.toml pins no 40-hex core commit; the pin must name a commit, not a branch"
+            exit 1
+          fi
+          work=$(mktemp -d)
+          git init --quiet "$work"
+          git -C "$work" remote add origin https://github.com/SuperInstance/platos_engine.git
+          branch=$(git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/||p' | cut -f1)
+          git -C "$work" fetch --quiet --filter=blob:none --no-tags origin "refs/heads/$branch:refs/heads/check"
+          git -C "$work" fetch --quiet --filter=blob:none --no-tags origin "$pin"
+          if ! git -C "$work" merge-base --is-ancestor "$pin" refs/heads/check; then
+            echo "::error::the pinned core commit $pin is not an ancestor of $branch"
+            exit 1
+          fi
+          echo "the pinned core commit $pin is an ancestor of $branch"
       - name: Install package and development tools
         run: python -m pip install -e ".[dev]"
       - name: Lint

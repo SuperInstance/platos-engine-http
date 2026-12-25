@@ -55,10 +55,14 @@ STATUS_BY_CODE: dict[str, int] = {
     "not_found": 404,
     "stale_seq": 409,
     "conflict": 409,
+    "idempotency_conflict": 409,
     "validation_rejected": 422,
     "inference_failed": 502,
     "transport_failed": 502,
     "route_unavailable": 503,
+    "persistence_failed": 503,
+    "commit_indeterminate": 500,
+    "commit_unpublished": 500,
     "internal": 500,
 }
 
