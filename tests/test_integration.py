@@ -9,18 +9,20 @@ The MCP sibling carries the same kind of test, and it earned its place. The
 two repositories disagreed about the freshness declaration, the MCP server
 refused to forward it, and every proposal it sent would have been rejected.
 Neither repository's own suite could see that.
+
+The core is a hard dependency of this repository, so it is imported rather
+than skipped: a suite that quietly checks nothing is the failure these tests
+exist to catch.
 """
 
 from __future__ import annotations
 
 import httpx
+import platos_engine.sdk  # noqa: F401
 import pytest
-
-pytest.importorskip("platos_engine.sdk", reason="the core SDK is not installed")
-
-from platos_engine.engine import Engine  # noqa: E402
-from platos_engine.gatekeeper import Gatekeeper  # noqa: E402
-from platos_engine.router import (  # noqa: E402
+from platos_engine.engine import Engine
+from platos_engine.gatekeeper import Gatekeeper
+from platos_engine.router import (
     RouteAction,
     RouterAssessment,
     RoutingDecision,

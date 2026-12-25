@@ -19,7 +19,7 @@ dependencies = [
   # The HTTP layer imports it lazily; the envelope module does not need it.
   # The commit is pinned, so the core cannot change underneath this server
   # without a pull request here.
-  "platos-engine @ git+https://github.com/SuperInstance/platos_engine.git@7eac1ffc5eaecb956dfe1496d423bdc93ad13b9c",
+  "platos-engine @ git+https://github.com/SuperInstance/platos_engine.git@79af5f35469365cc0584db19a525811d66a04b4a",
 ]
 
 [project.optional-dependencies]
